@@ -22,10 +22,10 @@ class GuestTokenStore:
         token = data.get("token") if isinstance(data, dict) else None
         return token if isinstance(token, str) and token else None
 
-    def save(self, token: str) -> str:
+    def save(self, token: str, *, replace: bool = False) -> str:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         existing = self.load()
-        if existing:
+        if existing and not replace:
             return existing
         descriptor, temporary = tempfile.mkstemp(prefix=".gofile-token-", dir=self.path.parent)
         try:
@@ -35,10 +35,13 @@ class GuestTokenStore:
                 os.fsync(stream.fileno())
             if os.name != "nt":
                 os.chmod(temporary, 0o600)
-            try:
-                os.link(temporary, self.path)
-            except FileExistsError:
-                pass
+            if replace:
+                os.replace(temporary, self.path)
+            else:
+                try:
+                    os.link(temporary, self.path)
+                except FileExistsError:
+                    pass
             return self.load() or token
         finally:
             Path(temporary).unlink(missing_ok=True)

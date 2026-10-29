@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 from urllib.parse import urlsplit
 
 from dler_kun2.domain.contracts import CrawlRequest, DownloadRequest, EngineCapabilities
@@ -93,6 +93,14 @@ class GoFileEngine:
         if len(result.plans) != 1:
             raise EngineError(ErrorCode.INVALID_REQUEST, "GoFile share contains multiple files; use crawl")
         return result.plans[0]
+
+    async def transfer_headers(self, plan: DownloadPlan) -> dict[str, str]:
+        """Attach the guest session cookie required by GoFile's media hosts."""
+        media_host = urlsplit(plan.media_url).hostname
+        if not media_host or not (media_host == "gofile.io" or media_host.endswith(".gofile.io")):
+            raise EngineError(ErrorCode.INVALID_REQUEST, "GoFile media URL uses an unverified host")
+        token = await cast(Any, self.client).account_token()
+        return {"Cookie": f"accountToken={token}"}
 
     async def crawl(self, request: CrawlRequest) -> CrawlResult:
         if not request.seeds:

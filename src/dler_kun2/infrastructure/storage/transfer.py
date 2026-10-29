@@ -5,7 +5,7 @@ import hashlib
 import json
 import os
 import tempfile
-from collections.abc import AsyncIterable
+from collections.abc import AsyncIterable, Mapping
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -89,7 +89,7 @@ class TransferService:
             part.unlink(missing_ok=True)
             raise
 
-    async def transfer(self, plan, output_dir: Path, *, force: bool = False, metadata: bool = False, options=None) -> Path:
+    async def transfer(self, plan, output_dir: Path, *, force: bool = False, metadata: bool = False, options=None, headers: Mapping[str, str] | None = None) -> Path:
         try:
             root = Path(output_dir).resolve()
             cache_key = self._cache_key(plan)
@@ -141,7 +141,10 @@ class TransferService:
                     workers=workers,
                 )
             else:
-                response = await self.runtime.request("GET", plan.media_url)
+                if headers:
+                    response = await self.runtime.request("GET", plan.media_url, headers=headers)
+                else:
+                    response = await self.runtime.request("GET", plan.media_url)
                 content_type = str(getattr(response, "headers", {}).get("Content-Type", "")).lower()
                 if "text/html" in content_type or "application/xhtml" in content_type:
                     raise EngineError(ErrorCode.DOWNLOAD_FAILED, "server returned a webpage instead of media")

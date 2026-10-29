@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, cast, runtime_checkable
 
 from dler_kun2.domain.contracts import DownloadRequest
 from dler_kun2.domain.errors import EngineError, ErrorCode
@@ -105,7 +105,22 @@ async def download(url: str, output_dir: Path, registry: EngineRegistry, transfe
             concurrency = int_option(request.options, "parallel_downloads", 4)
         except (TypeError, ValueError) as exc:
             raise EngineError(ErrorCode.INVALID_REQUEST, "parallel download count must be an integer") from exc
-        paths, transfer_errors = await transfer_plans(result.plans, output_dir, transfer, request.options, concurrency=concurrency)
+        downloader: Callable[[DownloadPlan], Awaitable[Path]] | None = None
+        transfer_headers = cast(Any, getattr(engine, "transfer_headers", None))
+        if callable(transfer_headers):
+            async def download_with_engine_headers(plan: DownloadPlan) -> Path:
+                headers = await cast(Callable[[DownloadPlan], Awaitable[Mapping[str, str]]], transfer_headers)(plan)
+                return await cast(Any, transfer).transfer(
+                    plan,
+                    output_dir,
+                    force=bool(request.options.get("force") or request.options.get("overwrite")),
+                    metadata=bool(request.options.get("metadata")),
+                    options=request.options,
+                    headers=headers,
+                )
+            downloader = download_with_engine_headers
+
+        paths, transfer_errors = await transfer_plans(result.plans, output_dir, transfer, request.options, concurrency=concurrency, downloader=downloader)
         errors.extend(transfer_errors)
         return DownloadResult(output_paths=tuple(paths), requested=result.requested, discovered=result.discovered, completed=len(paths), unavailable=result.unavailable, errors=tuple(errors))
     plan = await engine.resolve_download(request)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, cast
 
 from dler_kun2.application.download import (
     PlanDownloader,
@@ -33,9 +34,21 @@ async def crawl(engine_id: str, seeds: tuple[str, ...], days: int | None, output
     except (TypeError, ValueError) as exc:
         raise RouteError(EngineError(ErrorCode.INVALID_REQUEST, "parallel download count must be an integer")) from exc
 
+    transfer_headers = cast(Any, getattr(engine, "transfer_headers", None))
+
     async def engine_download(plan):
-        assert engine_downloader is not None
-        return await engine_downloader.download_plan(plan, output_dir, options=settings)
+        if engine_downloader is not None:
+            return await engine_downloader.download_plan(plan, output_dir, options=settings)
+        assert transfer is not None
+        headers = await cast(Any, transfer_headers)(plan) if callable(transfer_headers) else None
+        return await cast(Any, transfer).transfer(
+            plan,
+            output_dir,
+            force=bool(settings.get("force") or settings.get("overwrite")),
+            metadata=bool(settings.get("metadata")),
+            options=settings,
+            headers=headers,
+        )
 
     paths, transfer_errors = await transfer_plans(
         result.plans,
@@ -43,7 +56,7 @@ async def crawl(engine_id: str, seeds: tuple[str, ...], days: int | None, output
         transfer,
         settings,
         concurrency=concurrency,
-        downloader=engine_download if engine_downloader is not None else None,
+        downloader=engine_download if engine_downloader is not None or callable(transfer_headers) else None,
     )
     errors.extend(transfer_errors)
     paths = list(result.output_paths) + list(paths)
