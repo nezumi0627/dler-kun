@@ -141,11 +141,14 @@ class HttpRuntime:
         url: str,
         *,
         cancel: asyncio.Event | None = None,
+        allowed_redirect_hosts: frozenset[str] | set[str] | None = None,
         **kwargs: Any,
     ) -> LimitedResponse:
-        self._validate_url(
+        initial = self._validate_url(
             url, "only valid HTTP(S) URLs without credentials are allowed"
         )
+        if allowed_redirect_hosts is not None and (initial.hostname or "").lower() not in allowed_redirect_hosts:
+            raise HttpError(ErrorCode.INVALID_REQUEST, "request host is not allowed")
         headers = dict(kwargs.get("headers") or {})
         normalized_headers = {name.lower() for name in headers}
         if self._user_agent and "user-agent" not in normalized_headers:
@@ -208,6 +211,8 @@ class HttpRuntime:
                     raise HttpError(ErrorCode.NETWORK_ERROR, "invalid or excessive redirect")
                 destination = urljoin(current, location)
                 dest = self._validate_url(destination, "unsafe redirect destination")
+                if allowed_redirect_hosts is not None and (dest.hostname or "").lower() not in allowed_redirect_hosts:
+                    raise HttpError(ErrorCode.INVALID_REQUEST, "redirect host is not allowed")
                 if urlsplit(current).scheme == "https" and dest.scheme != "https":
                     raise HttpError(ErrorCode.INVALID_REQUEST, "HTTPS redirect cannot downgrade to HTTP")
                 if self.limiter.origin(current) != self.limiter.origin(destination):

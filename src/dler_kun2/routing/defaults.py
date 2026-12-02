@@ -6,14 +6,17 @@ from urllib.parse import urlsplit
 
 from dler_kun2.domain.contracts import Engine
 from dler_kun2.engines.gofile.adapter import GoFileEngine
+from dler_kun2.engines.gofile.browser_token import BrowserWebsiteTokenProvider
 from dler_kun2.engines.gofile.client import GoFileClient
 from dler_kun2.engines.gofile.ranking import is_ranking_source_url
+from dler_kun2.engines.gofileid.adapter import GofileIdEngine
 from dler_kun2.engines.gofilerun.adapter import GofileRunEngine
 from dler_kun2.engines.linkex.adapter import LinkexEngine
 from dler_kun2.engines.linkex.client import LinkexClient
 from dler_kun2.engines.mixixxx.adapter import MixixxxEngine
 from dler_kun2.engines.mvfile.adapter import MvfileEngine
 from dler_kun2.engines.mvfile.api import DEFAULT_API, Fun800Client
+from dler_kun2.engines.myfans.adapter import MyFansEngine
 from dler_kun2.engines.twixive.adapter import TwixiveEngine
 from dler_kun2.engines.twixive.client import TwixiveClient
 from dler_kun2.engines.videy.adapter import VideyEngine
@@ -38,7 +41,7 @@ _MVFILE_HOSTS = (
 
 def _register_gofile(registry: EngineRegistry, runtime: HttpRuntime) -> None:
     registry.register(
-        GoFileEngine(GoFileClient(runtime)),
+        GoFileEngine(GoFileClient(runtime, website_token_provider=BrowserWebsiteTokenProvider())),
         (
             RouteRule("gofile", ("gofile.io", "www.gofile.io")),
             RouteRule(
@@ -145,6 +148,10 @@ def build_registry(
     registry = registry or EngineRegistry()
     runtime = http or HttpRuntime()
     _register_gofile(registry, runtime)
+    registry.register(
+        GofileIdEngine(runtime),
+        [RouteRule("gofileid", ("gofile.id", "www.gofile.id"))],
+    )
     _register_mvfile(registry, runtime, mvfile_api_base)
     _register_gofilerun(registry, runtime, gofilerun_api_base, mvfile_api_base)
     _register_videy(registry, runtime, videy)
@@ -152,6 +159,7 @@ def build_registry(
     _register_linkex(registry, runtime)
     _register_mixixxx(registry, runtime)
     _register_twixive(registry, runtime)
+    registry.register(MyFansEngine(runtime), [RouteRule("myfans", ("myfans.jp", "www.myfans.jp"))])
     registry.http_runtime = runtime
     # Twimg's former aliases are verified Fun800 pages and belong to mvfile.
     # Keep the legacy adapter isolated until a distinct public route is proven.

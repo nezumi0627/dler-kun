@@ -7,10 +7,12 @@
 | Engine | 現在のroute | 主な機能 |
 |---|---|---|
 | `gofile` | `gofile.io`; `gofile-douga.com` と `gofilelab.com` のランキング判定対象URL | download、crawl、ranking |
+| `gofileid` | `gofile.id/gs/p-{code}/` | download、crawl（公開コレクションの動画） |
 | `gofilerun` | `gofile.run` | download、crawl |
 | `85xo` | `85po.net` | download、期間指定crawl |
 | `linkex` | `l2e.click/i/...` | download、crawl |
 | `mixixxx` | `mixi-xxx.cc`、`jav-mixi.cc` | download、crawl |
+| `myfans` | `myfans.jp/posts/<UUID>` | 公開サンプル動画downloadのみ |
 | `mvfile` | 下記のFun800/VLL共有ホスト | download、関連一覧crawl |
 | `videy` | `videy.co`、`video.twimg.it.com`、`media.twimg.date` | download |
 | `twixive` | `twixive.net` | user video download/crawl、24時間/3日間/7日間ランキングcrawl、Reelsランダムcrawl |
@@ -38,10 +40,12 @@
 ## ルーティングの注意
 
 - `gofile.rocks`、`gofile.website`、`gofile.run` は `gofile.io` の別名として扱いません。バックエンドが異なります。
+- `gofile.id` は独自の公開コレクションページを解析し、再生ページ内の署名付きCloudflare R2動画URLを検証して取得します。本家 `gofile.io` APIとは別のエンジンです。
 - `gofile-douga.com` と `gofilelab.com` は、ランキングソースとして識別できるURLに限って GoFile エンジンへ渡します。
 - `l2e.click` は `/i/` の共有パスを条件にします。
 - `twimg-media.com`、`cdn1.twimg-media.com`、`video.twimg-image.com`、`media-twimg.com`、`cdn.twimg1.com`、`twimg1.com`、`twimg-album.com`、`twfiles.com` は確認済みFun800系のため `mvfile` が処理します。Twimg風の名称だけでX公式CDNとは判断しません。
 - `twimg` vendor adapterは保管していますが、現在のCLI routeには登録していません。
+- MyFansは単一投稿URLから公開trial HLSだけを取得します。有料main、ログイン、プロフィールcrawlには対応しません。HLSの配信先は`content.mfcdn.jp`に限定し、暗号化プレイリストと未成年を想起させる性的な作品表現は対象外です。
 - TwiXiveは公開プロフィール動画API、ランキングAPI、およびReelsが使用するトレンド動画APIを利用します。Reelsは取得した最大500件から指定件数をランダム選択します。
 - `85xo.com`、`85po.com`、`twimg.jp`、その他の未確認別名は `UNVERIFIED_HOSTS` に隔離し、対応済みとは表示しません。
 

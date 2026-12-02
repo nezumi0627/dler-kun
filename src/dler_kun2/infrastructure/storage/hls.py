@@ -53,12 +53,14 @@ class HlsDownloader:
         *,
         workers: int = 4,
         cancel: asyncio.Event | None = None,
+        allowed_hosts: frozenset[str] | set[str] | None = None,
+        allow_encryption: bool = True,
     ) -> Path:
         if not self.ffmpeg_path:
             raise EngineError(ErrorCode.DEPENDENCY_MISSING, "ffmpeg is required for HLS media")
         if not 1 <= workers <= 8:
             raise EngineError(ErrorCode.INVALID_REQUEST, "HLS worker count must be 1..8")
-        _validate_resource_url(playlist_url, playlist_url)
+        _validate_resource_url(playlist_url, playlist_url, allowed_hosts)
         output = Path(output)
         output.parent.mkdir(parents=True, exist_ok=True)
         temporary_output = output.with_name(f".{output.name}.hls-part")
@@ -66,9 +68,9 @@ class HlsDownloader:
         try:
             with tempfile.TemporaryDirectory(prefix=".hls-stage-", dir=output.parent) as stage_name:
                 stage = Path(stage_name)
-                playlist_text, playlist_base = await self._load_playlist(playlist_url, referer, cancel)
-                lines, resources = self._prepare_playlist(playlist_text, playlist_base)
-                await self._fetch_resources(resources, stage, referer, workers, cancel)
+                playlist_text, playlist_base = await self._load_playlist(playlist_url, referer, cancel, allowed_hosts)
+                lines, resources = self._prepare_playlist(playlist_text, playlist_base, allowed_hosts, allow_encryption)
+                await self._fetch_resources(resources, stage, referer, workers, cancel, allowed_hosts)
                 local_playlist = stage / "index.m3u8"
                 local_playlist.write_text("\n".join(lines) + "\n", encoding="utf-8")
                 await self._mux(local_playlist, temporary_output)
@@ -80,8 +82,8 @@ class HlsDownloader:
             temporary_output.unlink(missing_ok=True)
             raise
 
-    async def _load_playlist(self, url: str, referer: str, cancel: asyncio.Event | None) -> tuple[str, str]:
-        text = await self._get_text(url, referer, cancel)
+    async def _load_playlist(self, url: str, referer: str, cancel: asyncio.Event | None, allowed_hosts=None) -> tuple[str, str]:
+        text = await self._get_text(url, referer, cancel, allowed_hosts)
         if len(text.encode("utf-8")) > _MAX_PLAYLIST_BYTES or not text.lstrip("\ufeff\r\n ").startswith("#EXTM3U"):
             raise EngineError(ErrorCode.NETWORK_ERROR, "invalid HLS playlist")
         variants: list[tuple[int, str]] = []
@@ -91,23 +93,23 @@ class HlsDownloader:
                 bandwidth_match = _STREAM.search(line)
                 uri = next((candidate.strip() for candidate in lines[index + 1 :] if candidate.strip() and not candidate.lstrip().startswith("#")), None)
                 if uri:
-                    variants.append((int(bandwidth_match.group(1)) if bandwidth_match else 0, _resolve_url(url, uri)))
+                    variants.append((int(bandwidth_match.group(1)) if bandwidth_match else 0, _resolve_url(url, uri, allowed_hosts)))
         if variants:
             _, variant_url = max(variants, key=lambda item: item[0])
-            text = await self._get_text(variant_url, referer, cancel)
+            text = await self._get_text(variant_url, referer, cancel, allowed_hosts)
             if len(text.encode("utf-8")) > _MAX_PLAYLIST_BYTES or not text.lstrip("\ufeff\r\n ").startswith("#EXTM3U"):
                 raise EngineError(ErrorCode.NETWORK_ERROR, "invalid HLS media playlist")
             return text, variant_url
         return text, url
 
     @staticmethod
-    def _prepare_playlist(text: str, base_url: str) -> tuple[list[str], dict[str, str]]:
+    def _prepare_playlist(text: str, base_url: str, allowed_hosts=None, allow_encryption: bool = True) -> tuple[list[str], dict[str, str]]:
         lines: list[str] = []
         resources: dict[str, str] = {}
         segment_index = 0
 
         def add_resource(raw_url: str, extension: str = ".bin") -> str:
-            resolved = _resolve_url(base_url, raw_url)
+            resolved = _resolve_url(base_url, raw_url, allowed_hosts)
             if resolved not in resources:
                 suffix = PurePosixPath(urlsplit(resolved).path).suffix.lower()
                 if suffix not in _EXTENSIONS:
@@ -120,6 +122,8 @@ class HlsDownloader:
             if stripped.upper().startswith("#EXT-X-BYTERANGE") or re.search(r"\bBYTERANGE=", stripped, re.I):
                 raise EngineError(ErrorCode.UNSUPPORTED_CAPABILITY, "HLS byte-range playlists are not supported")
             if stripped.startswith("#"):
+                if not allow_encryption and stripped.upper().startswith(("#EXT-X-KEY:", "#EXT-X-SESSION-KEY:")) and "METHOD=NONE" not in stripped.upper():
+                    raise EngineError(ErrorCode.UNSUPPORTED_CAPABILITY, "encrypted HLS playlists are not supported")
                 def replace_uri(match: re.Match[str]) -> str:
                     original = match.group(1)
                     local = add_resource(original, ".key" if "#EXT-X-KEY" in stripped.upper() else ".bin")
@@ -146,6 +150,7 @@ class HlsDownloader:
         referer: str,
         workers: int,
         cancel: asyncio.Event | None,
+        allowed_hosts=None,
     ) -> None:
         semaphore = asyncio.Semaphore(min(workers, 4))
 
@@ -153,7 +158,7 @@ class HlsDownloader:
             async with semaphore:
                 if cancel is not None and cancel.is_set():
                     raise asyncio.CancelledError
-                response = await self.runtime.request("GET", url, headers={"Referer": referer}, cancel=cancel)
+                response = await self.runtime.request("GET", url, headers={"Referer": referer}, cancel=cancel, **({"allowed_redirect_hosts": allowed_hosts} if allowed_hosts is not None else {}))
                 target = stage / filename
                 partial = target.with_suffix(target.suffix + ".part")
                 try:
@@ -181,8 +186,8 @@ class HlsDownloader:
             await asyncio.gather(*tasks, return_exceptions=True)
             raise
 
-    async def _get_text(self, url: str, referer: str, cancel: asyncio.Event | None) -> str:
-        response = await self.runtime.request("GET", url, headers={"Referer": referer}, cancel=cancel)
+    async def _get_text(self, url: str, referer: str, cancel: asyncio.Event | None, allowed_hosts=None) -> str:
+        response = await self.runtime.request("GET", url, headers={"Referer": referer}, cancel=cancel, **({"allowed_redirect_hosts": allowed_hosts} if allowed_hosts is not None else {}))
         try:
             body = bytearray()
             async for chunk in response.content.iter_chunked(64 * 1024):
@@ -223,7 +228,7 @@ class HlsDownloader:
             raise EngineError(ErrorCode.DOWNLOAD_FAILED, "ffmpeg could not mux HLS media")
 
 
-def _validate_resource_url(value: str, original: str) -> None:
+def _validate_resource_url(value: str, original: str, allowed_hosts=None) -> None:
     try:
         parsed = urlsplit(value)
         parsed.port
@@ -236,11 +241,12 @@ def _validate_resource_url(value: str, original: str) -> None:
         or parsed.username is not None
         or parsed.password is not None
         or (source.scheme == "https" and parsed.scheme != "https")
+        or (allowed_hosts is not None and (parsed.hostname or "").lower() not in allowed_hosts)
     ):
         raise EngineError(ErrorCode.INVALID_REQUEST, "HLS playlist contains an unsafe resource URL")
 
 
-def _resolve_url(base_url: str, reference: str) -> str:
+def _resolve_url(base_url: str, reference: str, allowed_hosts=None) -> str:
     resolved = urljoin(base_url, reference)
-    _validate_resource_url(resolved, base_url)
+    _validate_resource_url(resolved, base_url, allowed_hosts)
     return resolved

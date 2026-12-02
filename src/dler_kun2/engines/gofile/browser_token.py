@@ -24,7 +24,7 @@ class BrowserWebsiteTokenProvider:
 
     async def generate(self, account_token: str) -> tuple[str, str, str]:
         if not self.browser_path:
-            raise EngineError(ErrorCode.DEPENDENCY_MISSING, "Chrome or Edge is required for current GoFile signing")
+            raise EngineError(ErrorCode.DEPENDENCY_MISSING, "Chrome, Edge, or Brave is required for current GoFile signing")
         try:
             return await asyncio.to_thread(self._generate, account_token)
         except FileNotFoundError as exc:
@@ -37,7 +37,7 @@ class BrowserWebsiteTokenProvider:
     def _generate(self, account_token: str) -> tuple[str, str, str]:
         browser_path = self.browser_path
         if not browser_path:
-            raise EngineError(ErrorCode.DEPENDENCY_MISSING, "Chrome or Edge is required for current GoFile signing")
+            raise EngineError(ErrorCode.DEPENDENCY_MISSING, "Chrome, Edge, or Brave is required for current GoFile signing")
         try:
             from websockets.sync.client import connect
         except ImportError as exc:
@@ -85,7 +85,7 @@ class BrowserWebsiteTokenProvider:
                     raise EngineError(ErrorCode.DEPENDENCY_MISSING, "current GoFile token script did not load")
 
                 token_json = json.dumps(account_token)
-                expression = f"globalThis.generateWT({token_json}).then(wt => JSON.stringify({{wt, ua: navigator.userAgent, language: navigator.language}}))"
+                expression = f"Promise.resolve(globalThis.generateWT({token_json})).then(wt => JSON.stringify({{wt, ua: navigator.userAgent, language: navigator.language}}))"
                 result = call("Runtime.evaluate", {"expression": expression, "awaitPromise": True, "returnByValue": True})
                 remote = result.get("result", {}).get("value")
                 if not isinstance(remote, str):
@@ -138,7 +138,19 @@ def _find_browser() -> str | None:
         if path := shutil.which(name):
             return path
     if os.name == "nt":
-        for path in (r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"):
+        local_app_data = os.environ.get("LOCALAPPDATA", "")
+        paths = (
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+            r"C:\Program Files (x86)\BraveSoftware\Brave-Browser\Application\brave.exe",
+            str(Path(local_app_data) / "Google/Chrome/Application/chrome.exe"),
+            str(Path(local_app_data) / "Microsoft/Edge/Application/msedge.exe"),
+            str(Path(local_app_data) / "BraveSoftware/Brave-Browser/Application/brave.exe"),
+        )
+        for path in paths:
             if Path(path).is_file():
                 return path
     return None

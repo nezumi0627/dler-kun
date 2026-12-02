@@ -139,6 +139,8 @@ class TransferService:
                     plan.source_page,
                     output,
                     workers=workers,
+                    allowed_hosts=frozenset(str(plan.metadata["hls_allowed_hosts"]).split(",")) if plan.metadata.get("hls_allowed_hosts") else None,
+                    allow_encryption=bool(plan.metadata.get("hls_allow_encryption", True)),
                 )
             else:
                 if headers:
